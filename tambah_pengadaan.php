@@ -9,64 +9,132 @@ if (!isset($_SESSION['iduser'])) {
 
 require_once 'config/database.php';
 
+$halamanAktif = 'pengadaan';
+
 $pesanError = '';
 $vendorTerpilih = '';
-$ppnPersen = 11;
-$barangTerpilih = [];
-$jumlahTerpilih = [];
+$ppnPersen = '11';
+$barangTerpilih = [''];
+$jumlahTerpilih = [1];
 
+// Mengambil daftar vendor aktif.
 $stmtVendor = $pdo->query("
     SELECT idvendor, nama_vendor
     FROM vendor
     WHERE status = 1
     ORDER BY nama_vendor
 ");
-$daftarVendor = $stmtVendor->fetchAll();
 
+$daftarVendor = $stmtVendor->fetchAll(PDO::FETCH_ASSOC);
+
+// Mengambil daftar barang aktif.
 $stmtBarang = $pdo->query("
-    SELECT b.idbarang, b.nama, b.harga, s.nama_satuan
-    FROM barang b
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
+    SELECT
+        b.idbarang,
+        b.nama,
+        b.harga,
+        s.nama_satuan
+    FROM barang AS b
+    LEFT JOIN satuan AS s
+        ON b.idsatuan = s.idsatuan
     WHERE b.status = 1
     ORDER BY b.nama
 ");
-$daftarBarang = $stmtBarang->fetchAll();
+
+$daftarBarang = $stmtBarang->fetchAll(PDO::FETCH_ASSOC);
+
+function h($nilai)
+{
+    return htmlspecialchars(
+        (string) $nilai,
+        ENT_QUOTES,
+        'UTF-8'
+    );
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $vendorTerpilih = $_POST['vendor_idvendor'] ?? '';
-    $barangTerpilih = $_POST['idbarang'] ?? [];
-    $jumlahTerpilih = $_POST['jumlah'] ?? [];
-    $ppnPersen = (float) ($_POST['ppn_persen'] ?? 11);
+    // Mengambil input untuk ditampilkan kembali jika validasi gagal.
+    $vendorInput = $_POST['vendor_idvendor'] ?? '';
+    $barangInput = $_POST['idbarang'] ?? [];
+    $jumlahInput = $_POST['jumlah'] ?? [];
+    $ppnInput = $_POST['ppn_persen'] ?? '11';
+
+    $vendorTerpilih = is_scalar($vendorInput)
+        ? trim((string) $vendorInput)
+        : '';
+
+    $barangTerpilih = is_array($barangInput)
+        ? $barangInput
+        : [''];
+
+    $jumlahTerpilih = is_array($jumlahInput)
+        ? $jumlahInput
+        : [1];
+
+    $ppnPersen = is_scalar($ppnInput)
+        ? trim((string) $ppnInput)
+        : '11';
 
     try {
+        // Validasi vendor.
         if (
-            !ctype_digit((string) $vendorTerpilih) ||
             $vendorTerpilih === ''
+            || !ctype_digit($vendorTerpilih)
+            || (int) $vendorTerpilih < 1
         ) {
-            throw new RuntimeException('Silakan pilih vendor.');
+            throw new RuntimeException(
+                'Silakan pilih vendor.'
+            );
         }
+
+        // Validasi susunan detail barang.
+        if (
+            !is_array($barangInput)
+            || !is_array($jumlahInput)
+            || count($barangInput) === 0
+            || count($barangInput) !== count($jumlahInput)
+        ) {
+            throw new RuntimeException(
+                'Detail barang belum lengkap.'
+            );
+        }
+
+        // Validasi PPN sebelum dikonversi menjadi angka.
+        if (
+            !is_scalar($ppnInput)
+            || trim((string) $ppnInput) === ''
+            || !is_numeric($ppnInput)
+        ) {
+            throw new RuntimeException(
+                'Persentase PPN harus berupa angka.'
+            );
+        }
+
+        $ppnPersen = (float) $ppnInput;
 
         if (
-            !is_array($barangTerpilih) ||
-            !is_array($jumlahTerpilih) ||
-            count($barangTerpilih) === 0 ||
-            count($barangTerpilih) !== count($jumlahTerpilih)
+            !is_finite($ppnPersen)
+            || $ppnPersen < 0
+            || $ppnPersen > 100
         ) {
-            throw new RuntimeException('Detail barang belum lengkap.');
+            throw new RuntimeException(
+                'Persentase PPN harus antara 0 dan 100.'
+            );
         }
 
-        if ($ppnPersen < 0 || $ppnPersen > 100) {
-            throw new RuntimeException('Persentase PPN tidak valid.');
-        }
-
+        // Memastikan vendor masih aktif.
         $stmtCekVendor = $pdo->prepare("
             SELECT idvendor
             FROM vendor
-            WHERE idvendor = ? AND status = 1
+            WHERE idvendor = ?
+              AND status = 1
         ");
-        $stmtCekVendor->execute([(int) $vendorTerpilih]);
 
-        if (!$stmtCekVendor->fetch()) {
+        $stmtCekVendor->execute([
+            (int) $vendorTerpilih
+        ]);
+
+        if (!$stmtCekVendor->fetch(PDO::FETCH_ASSOC)) {
             throw new RuntimeException(
                 'Vendor tidak ditemukan atau tidak aktif.'
             );
@@ -76,35 +144,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $subtotal = 0;
         $barangSudahDipilih = [];
 
-        foreach ($barangTerpilih as $i => $idbarang) {
-            $jumlahInput = $jumlahTerpilih[$i] ?? '';
+        // Memvalidasi barang dan mengambil harga dari database.
+        foreach ($barangInput as $i => $idbarangInput) {
+            $jumlahInputBaris = $jumlahInput[$i] ?? null;
 
             if (
-                !ctype_digit((string) $idbarang) ||
-                $idbarang === '' ||
-                filter_var($jumlahInput, FILTER_VALIDATE_INT) === false ||
-                (int) $jumlahInput < 1
+                !is_scalar($idbarangInput)
+                || trim((string) $idbarangInput) === ''
+                || !ctype_digit((string) $idbarangInput)
+                || (int) $idbarangInput < 1
             ) {
                 throw new RuntimeException(
-                    'Pilih barang dan masukkan jumlah minimal 1.'
+                    'Silakan pilih barang yang valid pada setiap baris.'
                 );
             }
 
-            if (in_array((string) $idbarang, $barangSudahDipilih, true)) {
+            if (
+                !is_scalar($jumlahInputBaris)
+                || filter_var(
+                    $jumlahInputBaris,
+                    FILTER_VALIDATE_INT
+                ) === false
+                || (int) $jumlahInputBaris < 1
+            ) {
+                throw new RuntimeException(
+                    'Jumlah barang harus berupa bilangan bulat minimal 1.'
+                );
+            }
+
+            $idbarang = (int) $idbarangInput;
+            $jumlah = (int) $jumlahInputBaris;
+
+            if (isset($barangSudahDipilih[$idbarang])) {
                 throw new RuntimeException(
                     'Barang yang sama tidak boleh dipilih dua kali.'
                 );
             }
 
-            $barangSudahDipilih[] = (string) $idbarang;
+            $barangSudahDipilih[$idbarang] = true;
 
+            // Memastikan barang masih aktif.
             $stmtCekBarang = $pdo->prepare("
                 SELECT idbarang, nama, harga
                 FROM barang
-                WHERE idbarang = ? AND status = 1
+                WHERE idbarang = ?
+                  AND status = 1
             ");
-            $stmtCekBarang->execute([(int) $idbarang]);
-            $barang = $stmtCekBarang->fetch();
+
+            $stmtCekBarang->execute([$idbarang]);
+
+            $barang = $stmtCekBarang->fetch(PDO::FETCH_ASSOC);
 
             if (!$barang) {
                 throw new RuntimeException(
@@ -113,31 +202,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $harga = (int) $barang['harga'];
-            $jumlah = (int) $jumlahInput;
-            $subTotalDetail = $harga * $jumlah;
+            $subtotalDetail = $harga * $jumlah;
 
-            $subtotal += $subTotalDetail;
+            $subtotal += $subtotalDetail;
 
             $detailBarang[] = [
                 'idbarang' => (int) $barang['idbarang'],
                 'harga_satuan' => $harga,
                 'jumlah' => $jumlah,
-                'sub_total' => $subTotalDetail
+                'sub_total' => $subtotalDetail
             ];
         }
 
-        // Kolom nilai pada database bertipe INT.
+        // Menghitung subtotal, PPN, dan total transaksi.
         $subtotal = (int) round($subtotal);
-        $ppn = (int) round($subtotal * $ppnPersen / 100);
+
+        $ppn = (int) round(
+            $subtotal * $ppnPersen / 100
+        );
+
         $total = $subtotal + $ppn;
 
+        // Menyimpan header dan detail sebagai satu transaksi.
         $pdo->beginTransaction();
 
-        /*
-         * Asumsi kode status awal:
-         * '0' = menunggu.
-         * Sesuaikan jika aturan tugas menetapkan kode lain.
-         */
+        // Status awal pengadaan: 0 = Menunggu.
         $statusAwal = '0';
 
         $stmtPengadaan = $pdo->prepare("
@@ -149,8 +238,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ppn,
                 total_nilai,
                 user_iduser
-            ) VALUES (
-                CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?
+            )
+            VALUES (
+                CURRENT_TIMESTAMP,
+                ?,
+                ?,
+                ?,
+                ?,
+                ?,
+                ?
             )
         ");
 
@@ -163,8 +259,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (int) $_SESSION['iduser']
         ]);
 
-        $idPengadaan = $pdo->lastInsertId();
+        $idPengadaan = (int) $pdo->lastInsertId();
 
+        // Menyimpan setiap detail barang pengadaan.
         $stmtDetail = $pdo->prepare("
             INSERT INTO detail_pengadaan (
                 harga_satuan,
@@ -172,7 +269,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sub_total,
                 idbarang,
                 idpengadaan
-            ) VALUES (?, ?, ?, ?, ?)
+            )
+            VALUES (?, ?, ?, ?, ?)
         ");
 
         foreach ($detailBarang as $detail) {
@@ -185,10 +283,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
         }
 
+        // Simpan seluruh data jika semua proses berhasil.
         $pdo->commit();
 
         $_SESSION['pesan_pengadaan'] =
-            'Pengadaan berhasil disimpan dengan ID ' . $idPengadaan;
+            'Pengadaan berhasil disimpan dengan ID '
+            . $idPengadaan;
 
         header('Location: data_pengadaan.php');
         exit;
@@ -201,10 +301,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($e instanceof RuntimeException) {
             $pesanError = $e->getMessage();
         } else {
-            error_log('Tambah pengadaan: ' . $e->getMessage());
+            error_log(
+                'Tambah pengadaan: ' . $e->getMessage()
+            );
+
             $pesanError =
                 'Pengadaan gagal disimpan. Periksa pesan error PHP dan database.';
         }
+    }
+}
+
+// Menyiapkan kembali data untuk formulir jika terjadi kesalahan.
+foreach ($barangTerpilih as $i => $nilai) {
+    $barangTerpilih[$i] = is_scalar($nilai)
+        ? (string) $nilai
+        : '';
+}
+
+foreach ($jumlahTerpilih as $i => $nilai) {
+    if (
+        !is_scalar($nilai)
+        || filter_var(
+            $nilai,
+            FILTER_VALIDATE_INT
+        ) === false
+        || (int) $nilai < 1
+    ) {
+        $jumlahTerpilih[$i] = 1;
+    } else {
+        $jumlahTerpilih[$i] = (int) $nilai;
     }
 }
 
@@ -212,18 +337,20 @@ if (empty($barangTerpilih)) {
     $barangTerpilih = [''];
     $jumlahTerpilih = [1];
 }
-
-function h($nilai)
-{
-    return htmlspecialchars((string) $nilai, ENT_QUOTES, 'UTF-8');
-}
 ?>
+
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
     <title>Tambah Pengadaan - ATK STORE</title>
+
     <link rel="stylesheet" href="assets/style.css?v=103">
 
     <style>
@@ -351,97 +478,145 @@ function h($nilai)
         }
     </style>
 </head>
+
 <body>
 
-<?php
-$halamanAktif = 'pengadaan';
-require 'includes/sidebar.php';
-?>
+<?php require 'includes/sidebar.php'; ?>
 
 <main class="main-content">
+
     <div class="pengadaan-container">
+
         <h1>Tambah Pengadaan</h1>
+
         <p>Masukkan vendor dan barang yang akan dipesan.</p>
 
         <?php if ($pesanError !== ''): ?>
-            <div class="pesan-error"><?= h($pesanError) ?></div>
+            <div class="pesan-error">
+                <?= h($pesanError) ?>
+            </div>
         <?php endif; ?>
 
         <form method="POST" id="formPengadaan">
+
             <section class="form-card">
+
                 <h2>Informasi Pengadaan</h2>
 
                 <div class="form-group">
-                    <label for="vendor_idvendor">Vendor</label>
+
+                    <label for="vendor_idvendor">
+                        Vendor
+                    </label>
+
                     <select
                         name="vendor_idvendor"
                         id="vendor_idvendor"
                         required
                     >
-                        <option value="">-- Pilih Vendor --</option>
+                        <option value="">
+                            -- Pilih Vendor --
+                        </option>
 
                         <?php foreach ($daftarVendor as $vendor): ?>
+
                             <option
                                 value="<?= (int) $vendor['idvendor'] ?>"
-                                <?= (string) $vendorTerpilih ===
+                                <?= $vendorTerpilih ===
                                     (string) $vendor['idvendor']
-                                    ? 'selected' : '' ?>
+                                    ? 'selected'
+                                    : '' ?>
                             >
                                 <?= h($vendor['nama_vendor']) ?>
                             </option>
+
                         <?php endforeach; ?>
+
                     </select>
+
                 </div>
+
             </section>
 
             <section class="form-card">
+
                 <h2>Detail Barang</h2>
 
                 <div id="daftarDetail">
-                    <?php foreach ($barangTerpilih as $i => $idDipilih): ?>
+
+                    <?php foreach (
+                        $barangTerpilih as $i => $idDipilih
+                    ): ?>
+
                         <div class="detail-row">
+
                             <div>
+
                                 <label>Barang</label>
+
                                 <select
                                     name="idbarang[]"
                                     class="pilihan-barang"
                                     required
                                 >
-                                    <option value="">-- Pilih Barang --</option>
+                                    <option value="">
+                                        -- Pilih Barang --
+                                    </option>
 
-                                    <?php foreach ($daftarBarang as $barang): ?>
+                                    <?php foreach (
+                                        $daftarBarang as $barang
+                                    ): ?>
+
                                         <option
                                             value="<?= (int) $barang['idbarang'] ?>"
                                             data-harga="<?= (int) $barang['harga'] ?>"
                                             <?= (string) $idDipilih ===
                                                 (string) $barang['idbarang']
-                                                ? 'selected' : '' ?>
+                                                ? 'selected'
+                                                : '' ?>
                                         >
                                             <?= h($barang['nama']) ?>
-                                            (<?= h($barang['nama_satuan'] ?? '-') ?>)
+
+                                            (<?= h(
+                                                $barang['nama_satuan'] ?? '-'
+                                            ) ?>)
+
                                             - Rp <?= number_format(
                                                 (int) $barang['harga'],
-                                                0, ',', '.'
+                                                0,
+                                                ',',
+                                                '.'
                                             ) ?>
                                         </option>
+
                                     <?php endforeach; ?>
+
                                 </select>
+
                             </div>
 
                             <div>
+
                                 <label>Jumlah</label>
+
                                 <input
                                     type="number"
                                     name="jumlah[]"
                                     class="jumlah-barang"
                                     min="1"
                                     step="1"
-                                    value="<?= (int) ($jumlahTerpilih[$i] ?? 1) ?>"
+                                    value="<?= (int) (
+                                        $jumlahTerpilih[$i] ?? 1
+                                    ) ?>"
                                     required
                                 >
+
                             </div>
+
                         </div>
+
                     <?php endforeach; ?>
+
                 </div>
 
                 <button
@@ -452,8 +627,15 @@ require 'includes/sidebar.php';
                     + Tambah Baris Barang
                 </button>
 
-                <div class="form-group" style="margin-top:24px">
-                    <label for="ppn_persen">PPN (%)</label>
+                <div
+                    class="form-group"
+                    style="margin-top:24px"
+                >
+
+                    <label for="ppn_persen">
+                        PPN (%)
+                    </label>
+
                     <input
                         type="number"
                         name="ppn_persen"
@@ -464,34 +646,61 @@ require 'includes/sidebar.php';
                         value="<?= h($ppnPersen) ?>"
                         required
                     >
+
                 </div>
 
                 <div class="ringkasan">
+
                     <p>
                         <span>Subtotal</span>
-                        <strong id="tampilanSubtotal">Rp 0</strong>
+
+                        <strong id="tampilanSubtotal">
+                            Rp 0
+                        </strong>
                     </p>
+
                     <p>
                         <span>PPN</span>
-                        <strong id="tampilanPpn">Rp 0</strong>
+
+                        <strong id="tampilanPpn">
+                            Rp 0
+                        </strong>
                     </p>
+
                     <p class="total">
                         <span>Total Pengadaan</span>
-                        <strong id="tampilanTotal">Rp 0</strong>
+
+                        <strong id="tampilanTotal">
+                            Rp 0
+                        </strong>
                     </p>
+
                 </div>
 
                 <div class="aksi-form">
-                    <a href="data_pengadaan.php" class="btn-kembali">
+
+                    <a
+                        href="data_pengadaan.php"
+                        class="btn-kembali"
+                    >
                         Kembali
                     </a>
-                    <button type="submit" class="btn-simpan">
+
+                    <button
+                        type="submit"
+                        class="btn-simpan"
+                    >
                         Simpan Pengadaan
                     </button>
+
                 </div>
+
             </section>
+
         </form>
+
     </div>
+
 </main>
 
 <script>
@@ -515,11 +724,19 @@ function hitungTotal() {
             ? Number(opsi.dataset.harga)
             : 0;
 
-        const jumlah = Math.max(0, Number(jumlahInput.value) || 0);
+        const jumlah = Math.max(
+            0,
+            Number(jumlahInput.value) || 0
+        );
+
         subtotal += harga * jumlah;
     });
 
-    const persen = Math.max(0, Number(inputPpn.value) || 0);
+    const persen = Math.max(
+        0,
+        Number(inputPpn.value) || 0
+    );
+
     const ppn = Math.round(subtotal * persen / 100);
     const total = subtotal + ppn;
 
@@ -535,6 +752,7 @@ function hitungTotal() {
 
 function perbaruiPilihanBarang() {
     const semuaSelect = document.querySelectorAll('.pilihan-barang');
+
     const pilihanTerpakai = Array.from(semuaSelect)
         .map(select => select.value)
         .filter(value => value !== '');
@@ -571,6 +789,11 @@ document.querySelectorAll('.detail-row').forEach(pasangEvent);
 
 tombolTambah.addEventListener('click', function() {
     const barisAwal = document.querySelector('.detail-row');
+
+    if (!barisAwal) {
+        return;
+    }
+
     const barisBaru = barisAwal.cloneNode(true);
 
     barisBaru.querySelector('.pilihan-barang').selectedIndex = 0;

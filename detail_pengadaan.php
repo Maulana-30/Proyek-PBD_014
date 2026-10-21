@@ -22,13 +22,14 @@ if (!$idPengadaan || $idPengadaan < 1) {
     exit;
 }
 
-// Mengambil informasi utama pengadaan
+// Mengambil informasi utama pengadaan.
+// Function fn_total_pengadaan digunakan untuk menghitung subtotal.
 $stmtPengadaan = $pdo->prepare("
     SELECT
         p.idpengadaan,
         p.`timestamp`,
         p.status,
-        p.subtotal_nilai,
+        fn_total_pengadaan(p.idpengadaan) AS subtotal_nilai,
         p.ppn,
         p.total_nilai,
         v.nama_vendor,
@@ -42,7 +43,8 @@ $stmtPengadaan = $pdo->prepare("
 ");
 
 $stmtPengadaan->execute([$idPengadaan]);
-$pengadaan = $stmtPengadaan->fetch();
+$pengadaan = $stmtPengadaan->fetch(PDO::FETCH_ASSOC);
+$stmtPengadaan->closeCursor();
 
 if (!$pengadaan) {
     http_response_code(404);
@@ -51,26 +53,17 @@ if (!$pengadaan) {
 } else {
     $tidakDitemukan = false;
 
-    // Mengambil rincian barang dalam pengadaan
-    $stmtDetail = $pdo->prepare("
-        SELECT
-            dp.iddetail_pengadaan,
-            dp.harga_satuan,
-            dp.jumlah,
-            dp.sub_total,
-            b.nama AS nama_barang,
-            s.nama_satuan
-        FROM detail_pengadaan AS dp
-        LEFT JOIN barang AS b
-            ON dp.idbarang = b.idbarang
-        LEFT JOIN satuan AS s
-            ON b.idsatuan = s.idsatuan
-        WHERE dp.idpengadaan = ?
-        ORDER BY dp.iddetail_pengadaan ASC
-    ");
+    // Mengambil rincian barang melalui Stored Procedure.
+    $stmtDetail = $pdo->prepare(
+        "CALL sp_detail_pengadaan(?)"
+    );
 
     $stmtDetail->execute([$idPengadaan]);
-    $daftarDetail = $stmtDetail->fetchAll();
+
+    $daftarDetail = $stmtDetail->fetchAll(PDO::FETCH_ASSOC);
+
+    // Menutup cursor agar koneksi PDO siap digunakan kembali.
+    $stmtDetail->closeCursor();
 }
 
 function rupiahDetail($nilai)
@@ -80,7 +73,11 @@ function rupiahDetail($nilai)
 
 function h($nilai)
 {
-    return htmlspecialchars((string) $nilai, ENT_QUOTES, 'UTF-8');
+    return htmlspecialchars(
+        (string) $nilai,
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
 
 function statusPengadaan($status)
@@ -102,12 +99,15 @@ function statusPengadaan($status)
     return 'Status ' . $status;
 }
 ?>
+
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title>Detail Pengadaan | ATK STORE</title>
+
     <link rel="stylesheet" href="assets/style.css?v=104">
 
     <style>
@@ -155,17 +155,6 @@ function statusPengadaan($status)
             font-weight: 700;
         }
 
-        .btn-kembali-detail {
-            display: inline-block;
-            margin-bottom: 20px;
-            padding: 10px 14px;
-            background: #edf1f7;
-            color: #24324b;
-            text-decoration: none;
-            border-radius: 7px;
-            font-weight: 600;
-        }
-
         @media (max-width: 600px) {
             .detail-info {
                 grid-template-columns: 1fr;
@@ -173,24 +162,33 @@ function statusPengadaan($status)
         }
     </style>
 </head>
+
 <body>
 
 <?php require 'includes/sidebar.php'; ?>
 
 <main class="main-content">
-    <a href="data_pengadaan.php" class="btn-kembali-detail">
-        &larr; Kembali ke Pengadaan
-    </a>
 
     <?php if ($tidakDitemukan): ?>
+
         <section class="card">
             <h1>Pengadaan Tidak Ditemukan</h1>
             <p>Data pengadaan dengan ID tersebut tidak tersedia.</p>
+
+            <div class="form-actions">
+                <a href="data_pengadaan.php" class="btn btn-secondary">
+                    Kembali ke Data Pengadaan
+                </a>
+            </div>
         </section>
+
     <?php else: ?>
+
         <header class="page-header">
             <div>
-                <h1>Detail Pengadaan #<?= (int) $pengadaan['idpengadaan'] ?></h1>
+                <h1>
+                    Detail Pengadaan #<?= (int) $pengadaan['idpengadaan'] ?>
+                </h1>
                 <p>Informasi transaksi dan rincian barang yang dipesan.</p>
             </div>
         </header>
@@ -199,30 +197,42 @@ function statusPengadaan($status)
             <h2>Informasi Pengadaan</h2>
 
             <div class="detail-info">
+
                 <div class="info-item">
                     <small>ID Pengadaan</small>
-                    <strong><?= (int) $pengadaan['idpengadaan'] ?></strong>
+                    <strong>
+                        <?= (int) $pengadaan['idpengadaan'] ?>
+                    </strong>
                 </div>
 
                 <div class="info-item">
                     <small>Tanggal</small>
-                    <strong><?= h($pengadaan['timestamp']) ?></strong>
+                    <strong>
+                        <?= h($pengadaan['timestamp']) ?>
+                    </strong>
                 </div>
 
                 <div class="info-item">
                     <small>Vendor</small>
-                    <strong><?= h($pengadaan['nama_vendor'] ?? '-') ?></strong>
+                    <strong>
+                        <?= h($pengadaan['nama_vendor'] ?? '-') ?>
+                    </strong>
                 </div>
 
                 <div class="info-item">
                     <small>Petugas</small>
-                    <strong><?= h($pengadaan['username'] ?? '-') ?></strong>
+                    <strong>
+                        <?= h($pengadaan['username'] ?? '-') ?>
+                    </strong>
                 </div>
 
                 <div class="info-item">
                     <small>Status</small>
-                    <strong><?= h(statusPengadaan($pengadaan['status'])) ?></strong>
+                    <strong>
+                        <?= h(statusPengadaan($pengadaan['status'])) ?>
+                    </strong>
                 </div>
+
             </div>
         </section>
 
@@ -243,28 +253,49 @@ function statusPengadaan($status)
                     </thead>
 
                     <tbody>
+
                     <?php if (count($daftarDetail) > 0): ?>
+
                         <?php foreach ($daftarDetail as $i => $detail): ?>
+
                             <tr>
                                 <td><?= $i + 1 ?></td>
-                                <td><?= h($detail['nama_barang'] ?? '-') ?></td>
-                                <td><?= h($detail['nama_satuan'] ?? '-') ?></td>
-                                <td><?= rupiahDetail($detail['harga_satuan']) ?></td>
-                                <td><?= (int) $detail['jumlah'] ?></td>
+
+                                <td>
+                                    <?= h($detail['nama_barang'] ?? '-') ?>
+                                </td>
+
+                                <td>
+                                    <?= h($detail['nama_satuan'] ?? '-') ?>
+                                </td>
+
+                                <td>
+                                    <?= rupiahDetail($detail['harga_satuan']) ?>
+                                </td>
+
+                                <td>
+                                    <?= (int) $detail['jumlah'] ?>
+                                </td>
+
                                 <td>
                                     <strong>
                                         <?= rupiahDetail($detail['sub_total']) ?>
                                     </strong>
                                 </td>
                             </tr>
+
                         <?php endforeach; ?>
+
                     <?php else: ?>
+
                         <tr>
                             <td colspan="6" class="empty-state">
                                 Belum ada rincian barang untuk pengadaan ini.
                             </td>
                         </tr>
+
                     <?php endif; ?>
+
                     </tbody>
                 </table>
             </div>
@@ -272,19 +303,36 @@ function statusPengadaan($status)
             <div class="total-box">
                 <p>
                     <span>Subtotal</span>
-                    <strong><?= rupiahDetail($pengadaan['subtotal_nilai']) ?></strong>
+                    <strong>
+                        <?= rupiahDetail($pengadaan['subtotal_nilai']) ?>
+                    </strong>
                 </p>
+
                 <p>
                     <span>PPN</span>
-                    <strong><?= rupiahDetail($pengadaan['ppn']) ?></strong>
+                    <strong>
+                        <?= rupiahDetail($pengadaan['ppn']) ?>
+                    </strong>
                 </p>
+
                 <p class="total">
                     <span>Total</span>
-                    <strong><?= rupiahDetail($pengadaan['total_nilai']) ?></strong>
+                    <strong>
+                        <?= rupiahDetail($pengadaan['total_nilai']) ?>
+                    </strong>
                 </p>
             </div>
+
+            <div class="form-actions">
+                <a href="data_pengadaan.php" class="btn btn-secondary">
+                    Kembali ke Data Pengadaan
+                </a>
+            </div>
+
         </section>
+
     <?php endif; ?>
+
 </main>
 
 </body>

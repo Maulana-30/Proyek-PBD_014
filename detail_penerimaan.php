@@ -14,17 +14,20 @@ $pesanError = '';
 $dataPenerimaan = null;
 $detailBarang = [];
 
-$idpenerimaan = isset($_GET['id'])
-    ? (int) $_GET['id']
-    : 0;
+$idpenerimaan = filter_input(
+    INPUT_GET,
+    'id',
+    FILTER_VALIDATE_INT
+);
 
-if ($idpenerimaan <= 0) {
+if (!$idpenerimaan || $idpenerimaan <= 0) {
     header('Location: data_penerimaan.php');
     exit;
 }
 
 try {
     // Mengambil informasi utama penerimaan.
+    // Function fn_total_penerimaan menghitung total nilai barang.
     $stmt = $pdo->prepare("
         SELECT
             p.idpenerimaan,
@@ -32,51 +35,42 @@ try {
             p.status,
             p.idpengadaan,
             u.username,
-            v.nama_vendor
-        FROM penerimaan p
-        LEFT JOIN `user` u
+            v.nama_vendor,
+            fn_total_penerimaan(p.idpenerimaan) AS total_penerimaan
+        FROM penerimaan AS p
+        LEFT JOIN `user` AS u
             ON u.iduser = p.iduser
-        LEFT JOIN pengadaan pg
+        LEFT JOIN pengadaan AS pg
             ON pg.idpengadaan = p.idpengadaan
-        LEFT JOIN vendor v
+        LEFT JOIN vendor AS v
             ON v.idvendor = pg.vendor_idvendor
-        WHERE p.idpenerimaan = :idpenerimaan
+        WHERE p.idpenerimaan = ?
     ");
 
-    $stmt->execute([
-        'idpenerimaan' => $idpenerimaan
-    ]);
+    $stmt->execute([$idpenerimaan]);
 
     $dataPenerimaan = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt->closeCursor();
 
     if (!$dataPenerimaan) {
         throw new Exception('Data penerimaan tidak ditemukan.');
     }
 
-    // Mengambil rincian barang yang diterima.
-    $stmtDetail = $pdo->prepare("
-        SELECT
-            dp.iddetail_penerimaan,
-            dp.barang_idbarang,
-            dp.jumlah_terima,
-            dp.harga_satuan_terima,
-            dp.sub_total_terima,
-            b.nama AS nama_barang,
-            s.nama_satuan
-        FROM detail_penerimaan dp
-        JOIN barang b
-            ON b.idbarang = dp.barang_idbarang
-        LEFT JOIN satuan s
-            ON s.idsatuan = b.idsatuan
-        WHERE dp.idpenerimaan = :idpenerimaan
-        ORDER BY dp.iddetail_penerimaan ASC
-    ");
+    // Mengambil rincian barang melalui Stored Procedure.
+    $stmtDetail = $pdo->prepare(
+        "CALL sp_detail_penerimaan(?)"
+    );
 
-    $stmtDetail->execute([
-        'idpenerimaan' => $idpenerimaan
-    ]);
+    $stmtDetail->execute([$idpenerimaan]);
 
     $detailBarang = $stmtDetail->fetchAll(PDO::FETCH_ASSOC);
+
+    // Membersihkan hasil tambahan dari pemanggilan procedure.
+    while ($stmtDetail->nextRowset()) {
+        // Tidak ada hasil tambahan yang perlu ditampilkan.
+    }
+
+    $stmtDetail->closeCursor();
 
 } catch (Throwable $e) {
     $pesanError = $e instanceof PDOException
@@ -84,17 +78,29 @@ try {
         : $e->getMessage();
 }
 
+function rupiahPenerimaan($nilai)
+{
+    return 'Rp ' . number_format(
+        (float) $nilai,
+        0,
+        ',',
+        '.'
+    );
+}
+
 function statusPenerimaanDetail($status)
 {
-    if ((string) $status === '0') {
+    $status = (string) $status;
+
+    if ($status === '0') {
         return 'Menunggu';
     }
 
-    if ((string) $status === '1') {
+    if ($status === '1') {
         return 'Selesai';
     }
 
-    return 'Status ' . htmlspecialchars((string) $status);
+    return 'Status ' . $status;
 }
 ?>
 
@@ -108,6 +114,7 @@ function statusPenerimaanDetail($status)
 
     <link rel="stylesheet" href="assets/style.css?v=115">
 </head>
+
 <body>
 
 <?php require 'includes/sidebar.php'; ?>
@@ -124,7 +131,11 @@ function statusPenerimaanDetail($status)
     <?php if ($pesanError !== ''): ?>
 
         <div class="alert alert-error">
-            <?= htmlspecialchars($pesanError) ?>
+            <?= htmlspecialchars(
+                $pesanError,
+                ENT_QUOTES,
+                'UTF-8'
+            ) ?>
         </div>
 
         <a href="data_penerimaan.php" class="btn btn-secondary">
@@ -152,28 +163,38 @@ function statusPenerimaanDetail($status)
                 <p>
                     <strong>Vendor:</strong>
                     <?= htmlspecialchars(
-                        $dataPenerimaan['nama_vendor'] ?? '-'
+                        $dataPenerimaan['nama_vendor'] ?? '-',
+                        ENT_QUOTES,
+                        'UTF-8'
                     ) ?>
                 </p>
 
                 <p>
                     <strong>Petugas:</strong>
                     <?= htmlspecialchars(
-                        $dataPenerimaan['username'] ?? '-'
+                        $dataPenerimaan['username'] ?? '-',
+                        ENT_QUOTES,
+                        'UTF-8'
                     ) ?>
                 </p>
 
                 <p>
                     <strong>Tanggal Penerimaan:</strong>
                     <?= htmlspecialchars(
-                        $dataPenerimaan['created_at'] ?? '-'
+                        $dataPenerimaan['created_at'] ?? '-',
+                        ENT_QUOTES,
+                        'UTF-8'
                     ) ?>
                 </p>
 
                 <p>
                     <strong>Status:</strong>
-                    <?= statusPenerimaanDetail(
-                        $dataPenerimaan['status']
+                    <?= htmlspecialchars(
+                        statusPenerimaanDetail(
+                            $dataPenerimaan['status']
+                        ),
+                        ENT_QUOTES,
+                        'UTF-8'
                     ) ?>
                 </p>
             </div>
@@ -198,31 +219,27 @@ function statusPenerimaanDetail($status)
                     </thead>
 
                     <tbody>
+
                         <?php if (!empty($detailBarang)): ?>
 
-                            <?php
-                            $totalPenerimaan = 0;
-                            ?>
-
                             <?php foreach ($detailBarang as $i => $barang): ?>
-
-                                <?php
-                                $subtotal = (int) $barang['sub_total_terima'];
-                                $totalPenerimaan += $subtotal;
-                                ?>
 
                                 <tr>
                                     <td><?= $i + 1 ?></td>
 
                                     <td>
                                         <?= htmlspecialchars(
-                                            $barang['nama_barang']
+                                            $barang['nama_barang'] ?? '-',
+                                            ENT_QUOTES,
+                                            'UTF-8'
                                         ) ?>
                                     </td>
 
                                     <td>
                                         <?= htmlspecialchars(
-                                            $barang['nama_satuan'] ?? '-'
+                                            $barang['nama_satuan'] ?? '-',
+                                            ENT_QUOTES,
+                                            'UTF-8'
                                         ) ?>
                                     </td>
 
@@ -231,20 +248,14 @@ function statusPenerimaanDetail($status)
                                     </td>
 
                                     <td>
-                                        Rp <?= number_format(
-                                            (int) $barang['harga_satuan_terima'],
-                                            0,
-                                            ',',
-                                            '.'
+                                        <?= rupiahPenerimaan(
+                                            $barang['harga_satuan_terima']
                                         ) ?>
                                     </td>
 
                                     <td>
-                                        Rp <?= number_format(
-                                            $subtotal,
-                                            0,
-                                            ',',
-                                            '.'
+                                        <?= rupiahPenerimaan(
+                                            $barang['sub_total_terima']
                                         ) ?>
                                     </td>
                                 </tr>
@@ -258,11 +269,8 @@ function statusPenerimaanDetail($status)
 
                                 <td>
                                     <strong>
-                                        Rp <?= number_format(
-                                            $totalPenerimaan,
-                                            0,
-                                            ',',
-                                            '.'
+                                        <?= rupiahPenerimaan(
+                                            $dataPenerimaan['total_penerimaan']
                                         ) ?>
                                     </strong>
                                 </td>
@@ -277,10 +285,12 @@ function statusPenerimaanDetail($status)
                             </tr>
 
                         <?php endif; ?>
+
                     </tbody>
                 </table>
             </div>
 
+            <!-- Posisi tombol kembali dipertahankan seperti kode awal -->
             <div class="form-actions">
                 <a
                     href="data_penerimaan.php"

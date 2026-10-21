@@ -1,4 +1,4 @@
-
+```php
 <?php
 session_start();
 
@@ -114,7 +114,7 @@ function formatTanggalMargin($tanggal)
         </div>
 
         <a href="tambah_margin_penjualan.php" class="btn btn-primary">
-            + Tambah Margin
+            <span class="plus">+</span> Tambah Margin
         </a>
     </header>
 
@@ -249,3 +249,4 @@ function formatTanggalMargin($tanggal)
 
 </body>
 </html>
+```

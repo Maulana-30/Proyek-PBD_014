@@ -24,7 +24,6 @@ $totalVendor = (int) $pdo->query(
 )->fetchColumn();
 
 $username = $_SESSION['username'] ?? 'Pengguna';
-$username = ucwords(str_replace('_', ' ', $username));
 ?>
 <!DOCTYPE html>
 <html lang="id">

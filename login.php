@@ -1,3 +1,4 @@
+
 <?php
 session_start();
 
@@ -7,29 +8,43 @@ $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim($_POST['username'] ?? '');
-    $password = trim($_POST['password'] ?? '');
+    $password = $_POST['password'] ?? '';
 
-    $sql = "SELECT iduser, username, password, idrole
-            FROM `user`
-            WHERE username = :username
-            LIMIT 1";
-
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute([
-        'username' => $username
-    ]);
-
-    $user = $stmt->fetch();
-
-    if ($user && $password === $user['password']) {
-        $_SESSION['iduser'] = $user['iduser'];
-        $_SESSION['username'] = $user['username'];
-        $_SESSION['idrole'] = $user['idrole'];
-
-        header('Location: dashboard.php');
-        exit;
+    if ($username === '' || $password === '') {
+        $error = 'Username dan password wajib diisi.';
     } else {
-        $error = 'Username atau password salah!';
+        try {
+            $sql = "SELECT iduser, username, password, idrole
+                    FROM `user`
+                    WHERE username = :username
+                    LIMIT 1";
+
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute([
+                'username' => $username
+            ]);
+
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (
+                $user &&
+                password_verify($password, $user['password'])
+            ) {
+                // Buat session ID baru setelah login berhasil.
+                session_regenerate_id(true);
+
+                $_SESSION['iduser'] = (int) $user['iduser'];
+                $_SESSION['username'] = $user['username'];
+                $_SESSION['idrole'] = (int) $user['idrole'];
+
+                header('Location: dashboard.php');
+                exit;
+            }
+
+            $error = 'Username atau password salah!';
+        } catch (PDOException $e) {
+            $error = 'Login gagal. Silakan coba kembali.';
+        }
     }
 }
 ?>
@@ -150,7 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         <?php if ($error !== ''): ?>
             <p class="error">
-                <?= htmlspecialchars($error) ?>
+                <?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?>
             </p>
         <?php endif; ?>
 
@@ -161,6 +176,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 id="username"
                 name="username"
                 placeholder="Masukkan username"
+                maxlength="45"
+                autocomplete="username"
                 required
             >
 
@@ -170,6 +187,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 id="password"
                 name="password"
                 placeholder="Masukkan password"
+                autocomplete="current-password"
                 required
             >
 
