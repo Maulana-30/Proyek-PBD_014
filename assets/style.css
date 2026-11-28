@@ -49,6 +49,7 @@ textarea {
     font: inherit;
 }
 
+
 /* =========================================
    2. SIDEBAR
 ========================================= */
@@ -149,6 +150,7 @@ textarea {
     border-color: #fca5a5;
 }
 
+
 /* =========================================
    3. KONTEN UTAMA
 ========================================= */
@@ -181,6 +183,7 @@ textarea {
     font-size: 14px;
 }
 
+
 /* =========================================
    4. KARTU
 ========================================= */
@@ -209,6 +212,7 @@ textarea {
     font-size: 18px;
     font-weight: 700;
 }
+
 
 /* =========================================
    5. TOMBOL
@@ -248,8 +252,6 @@ textarea {
     background: var(--primary-hover);
     border-color: var(--primary-hover);
 }
-
-/* Tanda + pada tombol tambah */
 
 .plus {
     display: inline-block;
@@ -321,8 +323,6 @@ textarea {
     cursor: not-allowed;
 }
 
-/* Mendukung tombol tambah pada halaman lama */
-
 .btn-tambah {
     display: inline-flex;
     justify-content: center;
@@ -348,6 +348,7 @@ textarea {
     background: var(--primary-hover);
     border-color: var(--primary-hover);
 }
+
 
 /* =========================================
    6. HEADER DATA PENERIMAAN
@@ -398,8 +399,9 @@ textarea {
     border-color: var(--primary-hover);
 }
 
+
 /* =========================================
-   7. TABEL
+   7. TABEL UMUM
 ========================================= */
 
 .table-responsive {
@@ -460,6 +462,7 @@ td form {
     color: var(--muted);
     text-align: center;
 }
+
 
 /* =========================================
    8. FORMULIR
@@ -522,6 +525,7 @@ textarea {
     min-width: 90px;
 }
 
+
 /* =========================================
    9. NOTIFIKASI
 ========================================= */
@@ -547,6 +551,7 @@ textarea {
     background: #f0fdf4;
     border-color: #bbf7d0;
 }
+
 
 /* =========================================
    10. STATUS
@@ -584,6 +589,7 @@ textarea {
     background: #dcfce7;
 }
 
+
 /* =========================================
    11. DASHBOARD
 ========================================= */
@@ -618,6 +624,7 @@ textarea {
     font-size: 30px;
     font-weight: 800;
 }
+
 
 /* =========================================
    12. LOGIN
@@ -660,11 +667,13 @@ textarea {
     width: 100%;
 }
 
+
 /* =========================================
    13. RESPONSIVE TABLET
 ========================================= */
 
 @media (max-width: 1100px) {
+
     .main-content {
         padding: 24px;
     }
@@ -674,11 +683,13 @@ textarea {
     }
 }
 
+
 /* =========================================
    14. RESPONSIVE HANDPHONE
 ========================================= */
 
 @media (max-width: 768px) {
+
     .sidebar {
         position: relative;
         top: auto;
@@ -740,11 +751,13 @@ textarea {
     }
 }
 
+
 /* =========================================
    15. HANDPHONE KECIL
 ========================================= */
 
 @media (max-width: 480px) {
+
     .main-content {
         padding: 16px 12px;
     }
@@ -781,4 +794,195 @@ textarea {
     .login-card {
         padding: 24px 18px;
     }
+}
+
+
+/* =========================================
+   16. EDIT PENERIMAAN
+========================================= */
+
+/* Pembungkus tabel tanpa scrollbar horizontal */
+
+.edit-penerimaan-responsive {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden !important;
+    padding-bottom: 4px;
+}
+
+/* Pengaturan tabel */
+
+#tabel-edit-penerimaan {
+    display: table;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100%;
+    table-layout: fixed;
+
+    border-collapse: separate;
+    border-spacing: 0 9px;
+}
+
+/* Header tabel */
+
+#tabel-edit-penerimaan th {
+    padding: 13px 12px;
+    vertical-align: middle;
+    white-space: normal;
+    line-height: 1.5;
+    font-size: 12px;
+}
+
+/* Isi tabel */
+
+#tabel-edit-penerimaan td {
+    padding: 15px 12px;
+    vertical-align: middle !important;
+    line-height: 1.6;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+
+    background: var(--white);
+
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+}
+
+/* Jarak dan tampilan baris */
+
+#tabel-edit-penerimaan tbody tr {
+    background: var(--white);
+}
+
+#tabel-edit-penerimaan tbody tr:hover td {
+    background: #f8faff;
+}
+
+/* Sudut baris */
+
+#tabel-edit-penerimaan tbody td:first-child {
+    border-left: 1px solid var(--border);
+    border-radius: 8px 0 0 8px;
+}
+
+#tabel-edit-penerimaan tbody td:last-child {
+    border-right: 1px solid var(--border);
+    border-radius: 0 8px 8px 0;
+}
+
+
+/* =========================================
+   17. LEBAR KOLOM EDIT PENERIMAAN
+========================================= */
+
+#tabel-edit-penerimaan th:nth-child(1),
+#tabel-edit-penerimaan td:nth-child(1) {
+    width: 5%;
+}
+
+#tabel-edit-penerimaan th:nth-child(2),
+#tabel-edit-penerimaan td:nth-child(2) {
+    width: 23%;
+}
+
+#tabel-edit-penerimaan th:nth-child(3),
+#tabel-edit-penerimaan td:nth-child(3) {
+    width: 17%;
+}
+
+#tabel-edit-penerimaan th:nth-child(4),
+#tabel-edit-penerimaan td:nth-child(4) {
+    width: 9%;
+}
+
+#tabel-edit-penerimaan th:nth-child(5),
+#tabel-edit-penerimaan td:nth-child(5) {
+    width: 10%;
+}
+
+#tabel-edit-penerimaan th:nth-child(6),
+#tabel-edit-penerimaan td:nth-child(6) {
+    width: 17%;
+}
+
+#tabel-edit-penerimaan th:nth-child(7),
+#tabel-edit-penerimaan td:nth-child(7) {
+    width: 19%;
+}
+
+
+/* =========================================
+   18. POSISI ANGKA
+========================================= */
+
+/* Kolom No., Diterima, Sisa Pesanan */
+
+#tabel-edit-penerimaan th:nth-child(1),
+#tabel-edit-penerimaan td:nth-child(1),
+#tabel-edit-penerimaan th:nth-child(4),
+#tabel-edit-penerimaan td:nth-child(4),
+#tabel-edit-penerimaan th:nth-child(5),
+#tabel-edit-penerimaan td:nth-child(5) {
+    text-align: center !important;
+    vertical-align: middle !important;
+}
+
+
+/* =========================================
+   19. INPUT EDIT PENERIMAAN
+========================================= */
+
+#tabel-edit-penerimaan .input-harga,
+#tabel-edit-penerimaan .input-jumlah {
+    display: block;
+
+    width: 100% !important;
+    max-width: 100%;
+    min-width: 0;
+
+    height: 42px !important;
+    min-height: 42px !important;
+
+    margin: 0 !important;
+    padding: 8px 10px;
+
+    box-sizing: border-box;
+    border-radius: 7px;
+    text-align: center;
+}
+
+/* Input terkunci */
+
+#tabel-edit-penerimaan input:disabled {
+    opacity: 1;
+    background: #f1f5f9;
+    color: #64748b;
+    cursor: not-allowed;
+}
+
+
+/* =========================================
+   20. SUBTOTAL DAN STATUS
+========================================= */
+
+#tabel-edit-penerimaan .subtotal-detail {
+    display: block;
+    width: 100%;
+    padding: 4px 0;
+
+    text-align: left;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+    font-weight: 600;
+}
+
+.status-progres {
+    display: inline-block;
+    padding: 7px 14px;
+
+    border-radius: 6px;
+
+    background: #eef2f7;
+    font-weight: 600;
 }

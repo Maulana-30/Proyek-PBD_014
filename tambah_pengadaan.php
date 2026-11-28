@@ -16,6 +16,7 @@ $vendorTerpilih = '';
 $ppnPersen = '11';
 $barangTerpilih = [''];
 $jumlahTerpilih = [1];
+$hargaTerpilih = [''];
 
 // Mengambil daftar vendor aktif.
 $stmtVendor = $pdo->query("
@@ -53,11 +54,15 @@ function h($nilai)
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+
     // Mengambil input untuk ditampilkan kembali jika validasi gagal.
     $vendorInput = $_POST['vendor_idvendor'] ?? '';
     $barangInput = $_POST['idbarang'] ?? [];
     $jumlahInput = $_POST['jumlah'] ?? [];
-    $ppnInput = $_POST['ppn_persen'] ?? '11';
+    $hargaInput = $_POST['harga_satuan'] ?? [];
+
+    // PPN selalu ditetapkan sebesar 11%.
+    $ppnPersen = 11;
 
     $vendorTerpilih = is_scalar($vendorInput)
         ? trim((string) $vendorInput)
@@ -71,11 +76,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ? $jumlahInput
         : [1];
 
-    $ppnPersen = is_scalar($ppnInput)
-        ? trim((string) $ppnInput)
-        : '11';
+    $hargaTerpilih = is_array($hargaInput)
+        ? $hargaInput
+        : [''];
 
     try {
+
         // Validasi vendor.
         if (
             $vendorTerpilih === ''
@@ -91,34 +97,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (
             !is_array($barangInput)
             || !is_array($jumlahInput)
+            || !is_array($hargaInput)
             || count($barangInput) === 0
             || count($barangInput) !== count($jumlahInput)
+            || count($barangInput) !== count($hargaInput)
         ) {
             throw new RuntimeException(
                 'Detail barang belum lengkap.'
-            );
-        }
-
-        // Validasi PPN sebelum dikonversi menjadi angka.
-        if (
-            !is_scalar($ppnInput)
-            || trim((string) $ppnInput) === ''
-            || !is_numeric($ppnInput)
-        ) {
-            throw new RuntimeException(
-                'Persentase PPN harus berupa angka.'
-            );
-        }
-
-        $ppnPersen = (float) $ppnInput;
-
-        if (
-            !is_finite($ppnPersen)
-            || $ppnPersen < 0
-            || $ppnPersen > 100
-        ) {
-            throw new RuntimeException(
-                'Persentase PPN harus antara 0 dan 100.'
             );
         }
 
@@ -144,9 +129,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $subtotal = 0;
         $barangSudahDipilih = [];
 
-        // Memvalidasi barang dan mengambil harga dari database.
+        // Menyiapkan pemanggilan Function fn_hitung_subtotal.
+        $stmtFunctionSubtotal = $pdo->prepare("
+            SELECT fn_hitung_subtotal(?, ?) AS subtotal_detail
+        ");
+
+        // Memvalidasi barang dan harga satuan yang diinput manual.
         foreach ($barangInput as $i => $idbarangInput) {
+
             $jumlahInputBaris = $jumlahInput[$i] ?? null;
+            $hargaInputBaris = $hargaInput[$i] ?? null;
 
             if (
                 !is_scalar($idbarangInput)
@@ -172,8 +164,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
+            if (
+                !is_scalar($hargaInputBaris)
+                || filter_var(
+                    $hargaInputBaris,
+                    FILTER_VALIDATE_INT
+                ) === false
+                || (int) $hargaInputBaris < 1
+            ) {
+                throw new RuntimeException(
+                    'Harga satuan harus berupa bilangan bulat minimal 1.'
+                );
+            }
+
             $idbarang = (int) $idbarangInput;
             $jumlah = (int) $jumlahInputBaris;
+            $harga = (int) $hargaInputBaris;
 
             if (isset($barangSudahDipilih[$idbarang])) {
                 throw new RuntimeException(
@@ -195,15 +201,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $barang = $stmtCekBarang->fetch(PDO::FETCH_ASSOC);
 
+            $stmtCekBarang->closeCursor();
+
             if (!$barang) {
                 throw new RuntimeException(
                     'Barang tidak ditemukan atau tidak aktif.'
                 );
             }
 
-            $harga = (int) $barang['harga'];
-            $subtotalDetail = $harga * $jumlah;
+            // Menghitung subtotal detail menggunakan Function.
+            // Parameter pertama: harga satuan.
+            // Parameter kedua: jumlah barang.
+            $stmtFunctionSubtotal->execute([
+                $harga,
+                $jumlah
+            ]);
 
+            $subtotalDetail = (int) $stmtFunctionSubtotal->fetchColumn();
+
+            $stmtFunctionSubtotal->closeCursor();
+
+            // Menambahkan subtotal setiap barang.
             $subtotal += $subtotalDetail;
 
             $detailBarang[] = [
@@ -214,8 +232,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ];
         }
 
-        // Menghitung subtotal, PPN, dan total transaksi.
+        $stmtFunctionSubtotal->closeCursor();
+
+        // Menghitung subtotal, PPN tetap 11%, dan total transaksi.
         $subtotal = (int) round($subtotal);
+
+        $ppnPersen = 11;
 
         $ppn = (int) round(
             $subtotal * $ppnPersen / 100
@@ -274,6 +296,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
 
         foreach ($detailBarang as $detail) {
+
             $stmtDetail->execute([
                 $detail['harga_satuan'],
                 $detail['jumlah'],
@@ -281,6 +304,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $detail['idbarang'],
                 $idPengadaan
             ]);
+
         }
 
         // Simpan seluruh data jika semua proses berhasil.
@@ -294,13 +318,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
 
     } catch (Throwable $e) {
+
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
 
         if ($e instanceof RuntimeException) {
+
             $pesanError = $e->getMessage();
+
         } else {
+
             error_log(
                 'Tambah pengadaan: ' . $e->getMessage()
             );
@@ -313,12 +341,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // Menyiapkan kembali data untuk formulir jika terjadi kesalahan.
 foreach ($barangTerpilih as $i => $nilai) {
+
     $barangTerpilih[$i] = is_scalar($nilai)
         ? (string) $nilai
         : '';
+
+}
+
+foreach ($hargaTerpilih as $i => $nilai) {
+
+    if (
+        !is_scalar($nilai)
+        || filter_var($nilai, FILTER_VALIDATE_INT) === false
+        || (int) $nilai < 1
+    ) {
+
+        $hargaTerpilih[$i] = '';
+
+    } else {
+
+        $hargaTerpilih[$i] = (string) (int) $nilai;
+
+    }
 }
 
 foreach ($jumlahTerpilih as $i => $nilai) {
+
     if (
         !is_scalar($nilai)
         || filter_var(
@@ -327,20 +375,26 @@ foreach ($jumlahTerpilih as $i => $nilai) {
         ) === false
         || (int) $nilai < 1
     ) {
+
         $jumlahTerpilih[$i] = 1;
+
     } else {
+
         $jumlahTerpilih[$i] = (int) $nilai;
+
     }
 }
 
 if (empty($barangTerpilih)) {
     $barangTerpilih = [''];
     $jumlahTerpilih = [1];
+    $hargaTerpilih = [''];
 }
 ?>
 
 <!DOCTYPE html>
 <html lang="id">
+
 <head>
     <meta charset="UTF-8">
 
@@ -393,7 +447,7 @@ if (empty($barangTerpilih)) {
 
         .detail-row {
             display: grid;
-            grid-template-columns: 2fr 1fr;
+            grid-template-columns: 2fr 1fr 1fr;
             gap: 14px;
             padding: 16px 0;
             border-bottom: 1px solid #e8edf5;
@@ -492,9 +546,11 @@ if (empty($barangTerpilih)) {
         <p>Masukkan vendor dan barang yang akan dipesan.</p>
 
         <?php if ($pesanError !== ''): ?>
+
             <div class="pesan-error">
                 <?= h($pesanError) ?>
             </div>
+
         <?php endif; ?>
 
         <form method="POST" id="formPengadaan">
@@ -613,6 +669,23 @@ if (empty($barangTerpilih)) {
 
                             </div>
 
+                            <div>
+
+                                <label>Harga Satuan (Rp)</label>
+
+                                <input
+                                    type="number"
+                                    name="harga_satuan[]"
+                                    class="harga-barang"
+                                    min="1"
+                                    step="1"
+                                    value="<?= h($hargaTerpilih[$i] ?? '') ?>"
+                                    placeholder="Masukkan harga"
+                                    required
+                                >
+
+                            </div>
+
                         </div>
 
                     <?php endforeach; ?>
@@ -638,13 +711,9 @@ if (empty($barangTerpilih)) {
 
                     <input
                         type="number"
-                        name="ppn_persen"
                         id="ppn_persen"
-                        min="0"
-                        max="100"
-                        step="0.01"
-                        value="<?= h($ppnPersen) ?>"
-                        required
+                        value="11"
+                        readonly
                     >
 
                 </div>
@@ -706,23 +775,27 @@ if (empty($barangTerpilih)) {
 <script>
 const daftarDetail = document.getElementById('daftarDetail');
 const tombolTambah = document.getElementById('btnTambahBarang');
-const inputPpn = document.getElementById('ppn_persen');
+
+// Persentase PPN ditetapkan tetap sebesar 11%.
+const PERSEN_PPN = 11;
 
 function formatRupiah(nilai) {
     return 'Rp ' + Math.round(nilai).toLocaleString('id-ID');
 }
 
+// Menghitung total untuk pratinjau formulir.
 function hitungTotal() {
     let subtotal = 0;
 
     document.querySelectorAll('.detail-row').forEach(function(baris) {
-        const select = baris.querySelector('.pilihan-barang');
-        const jumlahInput = baris.querySelector('.jumlah-barang');
-        const opsi = select.options[select.selectedIndex];
 
-        const harga = opsi && opsi.dataset.harga
-            ? Number(opsi.dataset.harga)
-            : 0;
+        const jumlahInput = baris.querySelector('.jumlah-barang');
+        const hargaInput = baris.querySelector('.harga-barang');
+
+        const harga = Math.max(
+            0,
+            Number(hargaInput.value) || 0
+        );
 
         const jumlah = Math.max(
             0,
@@ -732,12 +805,9 @@ function hitungTotal() {
         subtotal += harga * jumlah;
     });
 
-    const persen = Math.max(
-        0,
-        Number(inputPpn.value) || 0
-    );
-
-    const ppn = Math.round(subtotal * persen / 100);
+    // Perhitungan ini hanya untuk pratinjau di browser.
+    // Perhitungan yang disimpan menggunakan Function MariaDB.
+    const ppn = Math.round(subtotal * PERSEN_PPN / 100);
     const total = subtotal + ppn;
 
     document.getElementById('tampilanSubtotal').textContent =
@@ -751,6 +821,7 @@ function hitungTotal() {
 }
 
 function perbaruiPilihanBarang() {
+
     const semuaSelect = document.querySelectorAll('.pilihan-barang');
 
     const pilihanTerpakai = Array.from(semuaSelect)
@@ -758,7 +829,9 @@ function perbaruiPilihanBarang() {
         .filter(value => value !== '');
 
     semuaSelect.forEach(function(select) {
+
         Array.from(select.options).forEach(function(opsi) {
+
             if (opsi.value === '') {
                 return;
             }
@@ -766,14 +839,28 @@ function perbaruiPilihanBarang() {
             opsi.disabled =
                 pilihanTerpakai.includes(opsi.value) &&
                 opsi.value !== select.value;
+
         });
+
     });
 }
 
 function pasangEvent(baris) {
+
     baris.querySelector('.pilihan-barang').addEventListener(
         'change',
         function() {
+
+            const opsi = this.options[this.selectedIndex];
+
+            const inputHarga = baris.querySelector('.harga-barang');
+
+            // Harga otomatis mengambil harga master saat barang dipilih.
+            // Pengguna tetap dapat mengubahnya secara manual.
+            inputHarga.value = opsi && opsi.dataset.harga
+                ? opsi.dataset.harga
+                : '';
+
             perbaruiPilihanBarang();
             hitungTotal();
         }
@@ -783,11 +870,19 @@ function pasangEvent(baris) {
         'input',
         hitungTotal
     );
+
+    baris.querySelector('.harga-barang').addEventListener(
+        'input',
+        hitungTotal
+    );
 }
 
+// Memasang event pada baris barang pertama.
 document.querySelectorAll('.detail-row').forEach(pasangEvent);
 
+// Menambahkan baris barang baru.
 tombolTambah.addEventListener('click', function() {
+
     const barisAwal = document.querySelector('.detail-row');
 
     if (!barisAwal) {
@@ -798,6 +893,7 @@ tombolTambah.addEventListener('click', function() {
 
     barisBaru.querySelector('.pilihan-barang').selectedIndex = 0;
     barisBaru.querySelector('.jumlah-barang').value = 1;
+    barisBaru.querySelector('.harga-barang').value = '';
 
     daftarDetail.appendChild(barisBaru);
 
@@ -806,28 +902,35 @@ tombolTambah.addEventListener('click', function() {
     hitungTotal();
 });
 
-inputPpn.addEventListener('input', hitungTotal);
-
+// Validasi sebelum formulir dikirim.
 document.getElementById('formPengadaan').addEventListener(
     'submit',
     function(event) {
+
         const pilihan = Array.from(
             document.querySelectorAll('.pilihan-barang')
         ).map(select => select.value);
 
         if (pilihan.some(id => id === '')) {
+
             event.preventDefault();
+
             alert('Silakan pilih barang pada setiap baris.');
+
             return;
         }
 
         if (new Set(pilihan).size !== pilihan.length) {
+
             event.preventDefault();
+
             alert('Barang yang sama tidak boleh dipilih dua kali.');
+
         }
     }
 );
 
+// Menghitung total saat halaman pertama kali dibuka.
 perbaruiPilihanBarang();
 hitungTotal();
 </script>

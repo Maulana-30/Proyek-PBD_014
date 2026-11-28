@@ -585,6 +585,7 @@ if ($idpengadaanDipilih > 0) {
                 <a
                     href="data_penerimaan.php"
                     class="btn btn-secondary"
+                    
                 >
                     Kembali
                 </a>

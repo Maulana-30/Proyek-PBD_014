@@ -25,7 +25,7 @@ $sql = "SELECT
             ON p.vendor_idvendor = v.idvendor
         LEFT JOIN `user` AS u
             ON p.user_iduser = u.iduser
-        ORDER BY p.idpengadaan ASC";
+        ORDER BY p.idpengadaan DESC";
 
 $daftarPengadaan = $pdo->query($sql)->fetchAll();
 

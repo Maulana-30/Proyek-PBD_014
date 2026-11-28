@@ -1,4 +1,3 @@
-```php
 <?php
 session_start();
 
@@ -14,42 +13,121 @@ $halamanAktif = 'penerimaan';
 $pesan = $_SESSION['pesan_penerimaan'] ?? '';
 unset($_SESSION['pesan_penerimaan']);
 
+
+// =====================================================
+// MENGAMBIL DATA PENERIMAAN DAN STATUS PROGRES PENGADAAN
+// =====================================================
+
 $sql = "
     SELECT
         p.idpenerimaan,
         p.created_at,
-        p.status,
         p.idpengadaan,
         u.username,
-        v.nama_vendor
-    FROM penerimaan p
-    LEFT JOIN `user` u
+        v.nama_vendor,
+
+        CASE
+            WHEN COALESCE(progres.total_diterima, 0) = 0
+                THEN '0'
+
+            WHEN COALESCE(progres.jumlah_barang_kurang, 0) > 0
+                THEN '1'
+
+            ELSE '2'
+        END AS status
+
+    FROM penerimaan AS p
+
+    LEFT JOIN `user` AS u
         ON u.iduser = p.iduser
-    LEFT JOIN pengadaan pg
+
+    LEFT JOIN pengadaan AS pg
         ON pg.idpengadaan = p.idpengadaan
-    LEFT JOIN vendor v
+
+    LEFT JOIN vendor AS v
         ON v.idvendor = pg.vendor_idvendor
-    ORDER BY p.idpenerimaan ASC
+
+    LEFT JOIN (
+        SELECT
+            pesanan.idpengadaan,
+
+            SUM(
+                COALESCE(terima.jumlah_terima, 0)
+            ) AS total_diterima,
+
+            SUM(
+                CASE
+                    WHEN COALESCE(terima.jumlah_terima, 0)
+                         < pesanan.jumlah_dipesan
+                    THEN 1
+                    ELSE 0
+                END
+            ) AS jumlah_barang_kurang
+
+        FROM (
+            SELECT
+                idpengadaan,
+                idbarang,
+                SUM(jumlah) AS jumlah_dipesan
+            FROM detail_pengadaan
+            GROUP BY
+                idpengadaan,
+                idbarang
+        ) AS pesanan
+
+        LEFT JOIN (
+            SELECT
+                p.idpengadaan,
+                dp.barang_idbarang,
+                SUM(dp.jumlah_terima) AS jumlah_terima
+
+            FROM penerimaan AS p
+
+            INNER JOIN detail_penerimaan AS dp
+                ON dp.idpenerimaan = p.idpenerimaan
+
+            GROUP BY
+                p.idpengadaan,
+                dp.barang_idbarang
+        ) AS terima
+
+            ON terima.idpengadaan = pesanan.idpengadaan
+           AND terima.barang_idbarang = pesanan.idbarang
+
+        GROUP BY pesanan.idpengadaan
+
+    ) AS progres
+
+        ON progres.idpengadaan = p.idpengadaan
+
+    ORDER BY p.idpenerimaan DESC
 ";
 
 $stmt = $pdo->query($sql);
-$dataPenerimaan = $stmt->fetchAll();
+
+$dataPenerimaan = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
 
 function tampilStatusPenerimaan($status)
 {
-    if ((string) $status === '0') {
-        return 'Menunggu';
-    }
+    switch ((string) $status) {
 
-    if ((string) $status === '1') {
-        return 'Selesai';
-    }
+        case '0':
+            return 'Menunggu';
 
-    return 'Status ' . htmlspecialchars(
-        (string) $status,
-        ENT_QUOTES,
-        'UTF-8'
-    );
+        case '1':
+            return 'Sebagian';
+
+        case '2':
+            return 'Selesai';
+
+        default:
+            return 'Status ' . htmlspecialchars(
+                (string) $status,
+                ENT_QUOTES,
+                'UTF-8'
+            );
+    }
 }
 ?>
 
@@ -61,7 +139,7 @@ function tampilStatusPenerimaan($status)
 
     <title>Data Penerimaan | ATK STORE</title>
 
-    <link rel="stylesheet" href="assets/style.css?v=112">
+    <link rel="stylesheet" href="assets/style.css?v=116">
 
     <style>
         .aksi-penerimaan {
@@ -145,6 +223,7 @@ function tampilStatusPenerimaan($status)
         }
     </style>
 </head>
+
 <body>
 
 <?php require 'includes/sidebar.php'; ?>
@@ -158,7 +237,9 @@ function tampilStatusPenerimaan($status)
         </div>
     </header>
 
+
     <?php if ($pesan !== ''): ?>
+
         <div class="alert">
             <?= htmlspecialchars(
                 $pesan,
@@ -166,21 +247,30 @@ function tampilStatusPenerimaan($status)
                 'UTF-8'
             ) ?>
         </div>
+
     <?php endif; ?>
+
 
     <section class="card">
 
         <div class="card-header penerimaan-header">
+
             <h2>Daftar Penerimaan Barang</h2>
 
             <a
                 href="tambah_penerimaan.php"
                 class="btn btn-primary tombol-tambah-penerimaan"
-            ><span class="plus">+</span> Tambah Penerimaan</a>
+            >
+                <span class="plus">+</span> Tambah Penerimaan
+            </a>
+
         </div>
 
+
         <div class="table-responsive">
+
             <table>
+
                 <thead>
                     <tr>
                         <th>No.</th>
@@ -194,12 +284,18 @@ function tampilStatusPenerimaan($status)
                     </tr>
                 </thead>
 
+
                 <tbody>
+
                     <?php if (!empty($dataPenerimaan)): ?>
 
                         <?php foreach ($dataPenerimaan as $index => $row): ?>
+
                             <tr>
-                                <td><?= $index + 1 ?></td>
+
+                                <td>
+                                    <?= $index + 1 ?>
+                                </td>
 
                                 <td>
                                     <?= (int) $row['idpenerimaan'] ?>
@@ -240,15 +336,20 @@ function tampilStatusPenerimaan($status)
                                 </td>
 
                                 <td class="aksi-penerimaan">
+
                                     <a
                                         href="detail_penerimaan.php?id=<?= (int) $row['idpenerimaan'] ?>"
                                         class="btn-edit"
-                                    >Detail</a>
+                                    >
+                                        Detail
+                                    </a>
 
                                     <a
                                         href="edit_penerimaan.php?id=<?= (int) $row['idpenerimaan'] ?>"
                                         class="btn-edit"
-                                    >Edit</a>
+                                    >
+                                        Edit
+                                    </a>
 
                                     <form
                                         action="hapus_penerimaan.php"
@@ -256,6 +357,7 @@ function tampilStatusPenerimaan($status)
                                         style="display: inline;"
                                         class="form-hapus-penerimaan"
                                     >
+
                                         <input
                                             type="hidden"
                                             name="idpenerimaan"
@@ -266,10 +368,16 @@ function tampilStatusPenerimaan($status)
                                             type="button"
                                             class="btn btn-hapus"
                                             onclick="bukaModalHapus(this)"
-                                        >Hapus</button>
+                                        >
+                                            Hapus
+                                        </button>
+
                                     </form>
+
                                 </td>
+
                             </tr>
+
                         <?php endforeach; ?>
 
                     <?php else: ?>
@@ -281,25 +389,32 @@ function tampilStatusPenerimaan($status)
                         </tr>
 
                     <?php endif; ?>
+
                 </tbody>
+
             </table>
+
         </div>
 
     </section>
 
 </main>
 
+
 <!-- Modal Konfirmasi Penghapusan -->
+
 <div
     class="modal-konfirmasi"
     id="modalKonfirmasi"
 >
+
     <div
         class="modal-konfirmasi-content"
         role="dialog"
         aria-modal="true"
         aria-labelledby="judulKonfirmasi"
     >
+
         <h2 id="judulKonfirmasi">
             Konfirmasi Penghapusan
         </h2>
@@ -329,13 +444,17 @@ function tampilStatusPenerimaan($status)
             </button>
 
         </div>
+
     </div>
+
 </div>
+
 
 <script>
     let formHapusAktif = null;
 
     function bukaModalHapus(tombol) {
+
         formHapusAktif = tombol.closest('form');
 
         document
@@ -344,6 +463,7 @@ function tampilStatusPenerimaan($status)
     }
 
     function tutupModalHapus() {
+
         document
             .getElementById('modalKonfirmasi')
             .classList.remove('aktif');
@@ -352,6 +472,7 @@ function tampilStatusPenerimaan($status)
     }
 
     function konfirmasiHapusPenerimaan() {
+
         if (formHapusAktif) {
             formHapusAktif.submit();
         }
@@ -360,12 +481,14 @@ function tampilStatusPenerimaan($status)
     document
         .getElementById('modalKonfirmasi')
         .addEventListener('click', function (event) {
+
             if (event.target === this) {
                 tutupModalHapus();
             }
         });
 
     document.addEventListener('keydown', function (event) {
+
         if (event.key === 'Escape') {
             tutupModalHapus();
         }
@@ -374,4 +497,3 @@ function tampilStatusPenerimaan($status)
 
 </body>
 </html>
-```

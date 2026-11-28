@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 
@@ -23,13 +22,11 @@ if (!$idPengadaan || $idPengadaan < 1) {
 }
 
 // Mengambil informasi utama pengadaan.
-// Function fn_total_pengadaan digunakan untuk menghitung subtotal.
 $stmtPengadaan = $pdo->prepare("
     SELECT
         p.idpengadaan,
         p.`timestamp`,
         p.status,
-        fn_total_pengadaan(p.idpengadaan) AS subtotal_nilai,
         p.ppn,
         p.total_nilai,
         v.nama_vendor,
@@ -43,27 +40,49 @@ $stmtPengadaan = $pdo->prepare("
 ");
 
 $stmtPengadaan->execute([$idPengadaan]);
+
 $pengadaan = $stmtPengadaan->fetch(PDO::FETCH_ASSOC);
+
 $stmtPengadaan->closeCursor();
 
 if (!$pengadaan) {
+
     http_response_code(404);
+
     $tidakDitemukan = true;
     $daftarDetail = [];
+
 } else {
+
     $tidakDitemukan = false;
 
     // Mengambil rincian barang melalui Stored Procedure.
+    // Parameter pertama: IN p_idpengadaan.
+    // Parameter kedua: OUT p_total_pengadaan.
+
     $stmtDetail = $pdo->prepare(
-        "CALL sp_detail_pengadaan(?)"
+        "CALL sp_detail_pengadaan(?, @total_pengadaan_sp)"
     );
 
     $stmtDetail->execute([$idPengadaan]);
 
     $daftarDetail = $stmtDetail->fetchAll(PDO::FETCH_ASSOC);
 
-    // Menutup cursor agar koneksi PDO siap digunakan kembali.
+    // Membersihkan seluruh hasil Stored Procedure.
+    while ($stmtDetail->nextRowset()) {
+        // Tidak ada hasil tambahan.
+    }
+
     $stmtDetail->closeCursor();
+
+    // Mengambil nilai total dari parameter OUT.
+    $stmtTotal = $pdo->query("
+        SELECT @total_pengadaan_sp AS total_pengadaan
+    ");
+
+    $pengadaan['subtotal_nilai'] = (int) $stmtTotal->fetchColumn();
+
+    $stmtTotal->closeCursor();
 }
 
 function rupiahDetail($nilai)

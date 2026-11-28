@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 
@@ -27,7 +26,6 @@ if (!$idpenerimaan || $idpenerimaan <= 0) {
 
 try {
     // Mengambil informasi utama penerimaan.
-    // Function fn_total_penerimaan menghitung total nilai barang.
     $stmt = $pdo->prepare("
         SELECT
             p.idpenerimaan,
@@ -35,8 +33,7 @@ try {
             p.status,
             p.idpengadaan,
             u.username,
-            v.nama_vendor,
-            fn_total_penerimaan(p.idpenerimaan) AS total_penerimaan
+            v.nama_vendor
         FROM penerimaan AS p
         LEFT JOIN `user` AS u
             ON u.iduser = p.iduser
@@ -57,20 +54,33 @@ try {
     }
 
     // Mengambil rincian barang melalui Stored Procedure.
+    // Parameter pertama: IN p_idpenerimaan.
+    // Parameter kedua: OUT p_total_penerimaan.
+
     $stmtDetail = $pdo->prepare(
-        "CALL sp_detail_penerimaan(?)"
+        "CALL sp_detail_penerimaan(?, @total_penerimaan_sp)"
     );
 
     $stmtDetail->execute([$idpenerimaan]);
 
     $detailBarang = $stmtDetail->fetchAll(PDO::FETCH_ASSOC);
 
-    // Membersihkan hasil tambahan dari pemanggilan procedure.
+    // Membersihkan seluruh hasil tambahan dari Stored Procedure.
     while ($stmtDetail->nextRowset()) {
         // Tidak ada hasil tambahan yang perlu ditampilkan.
     }
 
     $stmtDetail->closeCursor();
+
+    // mengambil nilai total hasil Function yang dikembalikan melalui parameter OUT
+    $stmtTotal = $pdo->query("
+        SELECT @total_penerimaan_sp AS total_penerimaan
+    ");
+
+    $dataPenerimaan['total_penerimaan'] =
+        (int) $stmtTotal->fetchColumn();
+
+    $stmtTotal->closeCursor();
 
 } catch (Throwable $e) {
     $pesanError = $e instanceof PDOException
@@ -290,7 +300,6 @@ function statusPenerimaanDetail($status)
                 </table>
             </div>
 
-            <!-- Posisi tombol kembali dipertahankan seperti kode awal -->
             <div class="form-actions">
                 <a
                     href="data_penerimaan.php"

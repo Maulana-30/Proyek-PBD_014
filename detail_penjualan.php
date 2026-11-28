@@ -1,4 +1,4 @@
-```php
+
 <?php
 session_start();
 
@@ -11,6 +11,9 @@ require 'config/database.php';
 
 $halamanAktif = 'penjualan';
 
+// Tarif PPN penjualan adalah 11%.
+$persenPpn = 11;
+
 $idPenjualan = filter_input(
     INPUT_GET,
     'id',
@@ -18,198 +21,196 @@ $idPenjualan = filter_input(
 );
 
 if (!$idPenjualan || $idPenjualan < 1) {
-    $_SESSION['pesan_penjualan'] = 'ID penjualan tidak valid.';
     header('Location: data_penjualan.php');
     exit;
 }
 
-// Ambil informasi utama transaksi.
-$sqlPenjualan = "SELECT
-                    p.idpenjualan,
-                    p.created_at,
-                    p.subtotal_nilai,
-                    p.ppn,
-                    p.total_nilai,
-                    p.status,
-                    u.username
-                 FROM penjualan AS p
-                 LEFT JOIN `user` AS u
-                    ON p.iduser = u.iduser
-                 WHERE p.idpenjualan = ?";
+// Mengambil informasi utama penjualan.
+$stmtPenjualan = $pdo->prepare("
+    SELECT
+        p.idpenjualan,
+        p.created_at,
+        p.status,
+        p.total_nilai,
+        u.username
+    FROM penjualan AS p
+    LEFT JOIN `user` AS u
+        ON p.iduser = u.iduser
+    WHERE p.idpenjualan = ?
+");
 
-$stmtPenjualan = $pdo->prepare($sqlPenjualan);
 $stmtPenjualan->execute([$idPenjualan]);
+
 $penjualan = $stmtPenjualan->fetch(PDO::FETCH_ASSOC);
 
+$stmtPenjualan->closeCursor();
+
 if (!$penjualan) {
-    $_SESSION['pesan_penjualan'] = 'Transaksi penjualan tidak ditemukan.';
-    header('Location: data_penjualan.php');
-    exit;
+
+    http_response_code(404);
+
+    $tidakDitemukan = true;
+    $daftarDetail = [];
+
+    $subtotalPenjualan = 0;
+    $nominalPpn = 0;
+    $totalPenjualan = 0;
+
+} else {
+
+    $tidakDitemukan = false;
+
+    // Mengambil subtotal menggunakan Function fn_total_penjualan.
+    $stmtSubtotal = $pdo->prepare("
+        SELECT fn_total_penjualan(?) AS subtotal_penjualan
+    ");
+
+    $stmtSubtotal->execute([$idPenjualan]);
+
+    $subtotalPenjualan = (int) $stmtSubtotal->fetchColumn();
+
+    $stmtSubtotal->closeCursor();
+
+    // Menghitung nominal PPN 11% menggunakan Function fn_hitung_ppn.
+    $stmtPpn = $pdo->prepare("
+        SELECT ROUND(fn_hitung_ppn(?, ?)) AS nominal_ppn
+    ");
+
+    $stmtPpn->execute([
+        $subtotalPenjualan,
+        $persenPpn
+    ]);
+
+    $nominalPpn = (int) $stmtPpn->fetchColumn();
+
+    $stmtPpn->closeCursor();
+
+    // Menghitung total penjualan.
+    $totalPenjualan = $subtotalPenjualan + $nominalPpn;
+
+    // Mengambil rincian barang penjualan.
+    $stmtDetail = $pdo->prepare("
+        SELECT
+            d.iddetail_penjualan,
+            d.harga_satuan,
+            d.jumlah,
+            d.subtotal,
+            b.idbarang,
+            b.nama AS nama_barang,
+            s.nama_satuan
+        FROM detail_penjualan AS d
+        INNER JOIN barang AS b
+            ON d.idbarang = b.idbarang
+        LEFT JOIN satuan AS s
+            ON b.idsatuan = s.idsatuan
+        WHERE d.penjualan_idpenjualan = ?
+        ORDER BY d.iddetail_penjualan ASC
+    ");
+
+    $stmtDetail->execute([$idPenjualan]);
+
+    $daftarDetail = $stmtDetail->fetchAll(PDO::FETCH_ASSOC);
+
+    $stmtDetail->closeCursor();
 }
 
-// Ambil rincian barang dalam transaksi.
-$sqlDetail = "SELECT
-                d.iddetail_penjualan,
-                d.harga_satuan,
-                d.jumlah,
-                d.subtotal,
-                b.idbarang,
-                b.nama AS nama_barang,
-                b.jenis
-              FROM detail_penjualan AS d
-              INNER JOIN barang AS b
-                ON d.idbarang = b.idbarang
-              WHERE d.penjualan_idpenjualan = ?
-              ORDER BY d.iddetail_penjualan ASC";
-
-$stmtDetail = $pdo->prepare($sqlDetail);
-$stmtDetail->execute([$idPenjualan]);
-$daftarDetail = $stmtDetail->fetchAll(PDO::FETCH_ASSOC);
-
-function rupiahDetailPenjualan($nilai)
+// Format mata uang Rupiah.
+function rupiahDetail($nilai)
 {
-    return 'Rp ' . number_format((float) $nilai, 0, ',', '.');
+    return 'Rp ' . number_format(
+        (float) $nilai,
+        0,
+        ',',
+        '.'
+    );
 }
 
-function tanggalDetailPenjualan($tanggal)
+// Mengamankan output HTML.
+function h($nilai)
 {
-    if (empty($tanggal)) {
-        return '-';
-    }
-
-    $waktu = strtotime($tanggal);
-
-    return $waktu === false
-        ? htmlspecialchars((string) $tanggal, ENT_QUOTES, 'UTF-8')
-        : date('d-m-Y H:i', $waktu);
+    return htmlspecialchars(
+        (string) $nilai,
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
 
-function labelStatusDetailPenjualan($status)
+// Menampilkan status penjualan.
+function statusPenjualan($status)
 {
-    if ((string) $status === '0') {
+    $status = (string) $status;
+
+    if ($status === '0') {
         return 'Dibatalkan';
     }
 
-    if ((string) $status === '1') {
+    if ($status === '1') {
         return 'Selesai';
     }
 
-    return 'Status ' . (string) $status;
+    return 'Status ' . $status;
 }
 ?>
 
 <!DOCTYPE html>
 <html lang="id">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Detail Penjualan | ATK STORE</title>
 
-    <link rel="stylesheet" href="assets/style.css?v=105">
+    <link rel="stylesheet" href="assets/style.css?v=104">
 
     <style>
-        .detail-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 16px;
-            flex-wrap: wrap;
-            margin-bottom: 24px;
-        }
-
-        .detail-header h1 {
-            margin-bottom: 6px;
-        }
-
-        .detail-header p {
-            margin: 0;
-        }
-
-        .btn-kembali {
-            display: inline-block;
-            padding: 9px 14px;
-            border-radius: 6px;
-            background: #edf1f7;
-            color: #344054;
-            text-decoration: none;
-            font-size: 13px;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-
-        .btn-kembali:hover {
-            background: #dfe5ee;
-        }
-
-        .informasi-grid {
+        .detail-info {
             display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 16px;
-            margin-bottom: 24px;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 18px;
         }
 
-        .informasi-item {
-            padding: 16px;
-            background: #f8fafc;
+        .info-item {
+            padding: 14px;
+            background: #f5f8fd;
             border-radius: 8px;
         }
 
-        .informasi-item span {
+        .info-item small {
             display: block;
-            margin-bottom: 8px;
+            margin-bottom: 6px;
             color: #667085;
-            font-size: 13px;
         }
 
-        .informasi-item strong {
-            color: #1e293b;
-            overflow-wrap: anywhere;
+        .info-item strong {
+            color: #24324b;
         }
 
-        .status-label {
-            display: inline-block;
-            padding: 5px 9px;
-            border-radius: 5px;
-            background: #edf1f7;
-            color: #344054;
-            font-size: 12px;
-            font-weight: 600;
+        .total-box {
+            max-width: 400px;
+            margin: 22px 0 0 auto;
+            padding: 18px;
+            background: #f5f8fd;
+            border-radius: 8px;
         }
 
-        .ringkasan-total {
-            width: 100%;
-            max-width: 360px;
-            margin: 24px 0 0 auto;
-        }
-
-        .ringkasan-baris {
+        .total-box p {
             display: flex;
             justify-content: space-between;
             gap: 16px;
-            padding: 10px 0;
-            border-bottom: 1px solid #e5e7eb;
+            margin: 10px 0;
         }
 
-        .ringkasan-baris.total {
-            border-bottom: none;
+        .total-box .total {
+            padding-top: 12px;
+            border-top: 1px solid #d7dfeb;
             font-size: 18px;
             font-weight: 700;
         }
 
-        .kosong-detail {
-            padding: 24px;
-            text-align: center;
-            color: #667085;
-        }
-
-        @media (max-width: 768px) {
-            .informasi-grid {
+        @media (max-width: 600px) {
+            .detail-info {
                 grid-template-columns: 1fr;
-            }
-
-            .ringkasan-total {
-                max-width: 100%;
             }
         }
     </style>
@@ -221,100 +222,121 @@ function labelStatusDetailPenjualan($status)
 
 <main class="main-content">
 
-    <header class="detail-header">
-        <div>
-            <h1>Detail Penjualan</h1>
-            <p>Rincian transaksi penjualan barang.</p>
-        </div>
+    <?php if ($tidakDitemukan): ?>
 
-        <a href="data_penjualan.php" class="btn-kembali">
-            Kembali
-        </a>
-    </header>
+        <section class="card">
 
-    <section class="card">
-        <h2>Informasi Transaksi</h2>
+            <h1>Penjualan Tidak Ditemukan</h1>
 
-        <div class="informasi-grid">
-            <div class="informasi-item">
-                <span>ID Penjualan</span>
-                <strong>
-                    <?= (int) $penjualan['idpenjualan'] ?>
-                </strong>
+            <p>
+                Data penjualan dengan ID tersebut tidak tersedia.
+            </p>
+
+            <div class="form-actions">
+                <a href="data_penjualan.php" class="btn btn-secondary">
+                    Kembali ke Data Penjualan
+                </a>
             </div>
 
-            <div class="informasi-item">
-                <span>Tanggal Penjualan</span>
-                <strong>
-                    <?= tanggalDetailPenjualan($penjualan['created_at']) ?>
-                </strong>
+        </section>
+
+    <?php else: ?>
+
+        <header class="page-header">
+            <div>
+                <h1>
+                    Detail Penjualan #<?= (int) $penjualan['idpenjualan'] ?>
+                </h1>
+
+                <p>
+                    Informasi transaksi dan rincian barang yang dijual.
+                </p>
+            </div>
+        </header>
+
+        <section class="card">
+
+            <h2>Informasi Penjualan</h2>
+
+            <div class="detail-info">
+
+                <div class="info-item">
+                    <small>ID Penjualan</small>
+
+                    <strong>
+                        <?= (int) $penjualan['idpenjualan'] ?>
+                    </strong>
+                </div>
+
+                <div class="info-item">
+                    <small>Tanggal</small>
+
+                    <strong>
+                        <?= h($penjualan['created_at']) ?>
+                    </strong>
+                </div>
+
+                <div class="info-item">
+                    <small>Kasir</small>
+
+                    <strong>
+                        <?= h($penjualan['username'] ?? '-') ?>
+                    </strong>
+                </div>
+
+                <div class="info-item">
+                    <small>Status</small>
+
+                    <strong>
+                        <?= h(statusPenjualan($penjualan['status'])) ?>
+                    </strong>
+                </div>
+
             </div>
 
-            <div class="informasi-item">
-                <span>Kasir</span>
-                <strong>
-                    <?= htmlspecialchars(
-                        $penjualan['username'] ?? '-',
-                        ENT_QUOTES,
-                        'UTF-8'
-                    ) ?>
-                </strong>
-            </div>
+        </section>
 
-            <div class="informasi-item">
-                <span>Status</span>
-                <strong>
-                    <span class="status-label">
-                        <?= htmlspecialchars(
-                            labelStatusDetailPenjualan($penjualan['status']),
-                            ENT_QUOTES,
-                            'UTF-8'
-                        ) ?>
-                    </span>
-                </strong>
-            </div>
-        </div>
-    </section>
+        <section class="card">
 
-    <section class="card">
-        <h2>Daftar Barang</h2>
+            <h2>Rincian Barang</h2>
 
-        <div class="table-wrapper">
-            <table>
-                <thead>
-                    <tr>
-                        <th>No.</th>
-                        <th>ID Barang</th>
-                        <th>Nama Barang</th>
-                        <th>Harga Satuan</th>
-                        <th>Jumlah</th>
-                        <th>Subtotal</th>
-                    </tr>
-                </thead>
+            <div class="table-wrapper">
 
-                <tbody>
+                <table>
+
+                    <thead>
+                        <tr>
+                            <th>No.</th>
+                            <th>Nama Barang</th>
+                            <th>Satuan</th>
+                            <th>Harga Satuan</th>
+                            <th>Jumlah</th>
+                            <th>Subtotal</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
                     <?php if (count($daftarDetail) > 0): ?>
 
                         <?php foreach ($daftarDetail as $i => $detail): ?>
+
                             <tr>
-                                <td><?= $i + 1 ?></td>
 
                                 <td>
-                                    <?= (int) $detail['idbarang'] ?>
+                                    <?= $i + 1 ?>
                                 </td>
 
                                 <td>
-                                    <?= htmlspecialchars(
-                                        $detail['nama_barang'] ?? '-',
-                                        ENT_QUOTES,
-                                        'UTF-8'
-                                    ) ?>
+                                    <?= h($detail['nama_barang'] ?? '-') ?>
                                 </td>
 
                                 <td>
-                                    <?= rupiahDetailPenjualan(
-                                        $detail['harga_satuan']
-                                    ) ?>
+                                    <?= h($detail['nama_satuan'] ?? '-') ?>
+                                </td>
+
+                                <td>
+                                    <?= rupiahDetail($detail['harga_satuan']) ?>
                                 </td>
 
                                 <td>
@@ -322,54 +344,70 @@ function labelStatusDetailPenjualan($status)
                                 </td>
 
                                 <td>
-                                    <?= rupiahDetailPenjualan(
-                                        $detail['subtotal']
-                                    ) ?>
+                                    <strong>
+                                        <?= rupiahDetail($detail['subtotal']) ?>
+                                    </strong>
                                 </td>
+
                             </tr>
+
                         <?php endforeach; ?>
 
                     <?php else: ?>
+
                         <tr>
-                            <td colspan="6" class="kosong-detail">
-                                Belum ada detail barang untuk transaksi ini.
+                            <td colspan="6" class="empty-state">
+                                Belum ada rincian barang untuk penjualan ini.
                             </td>
                         </tr>
+
                     <?php endif; ?>
-                </tbody>
-            </table>
-        </div>
 
-        <div class="ringkasan-total">
-            <div class="ringkasan-baris">
-                <span>Subtotal</span>
-                <strong>
-                    <?= rupiahDetailPenjualan(
-                        $penjualan['subtotal_nilai']
-                    ) ?>
-                </strong>
+                    </tbody>
+
+                </table>
+
             </div>
 
-            <div class="ringkasan-baris">
-                <span>PPN</span>
-                <strong>
-                    <?= rupiahDetailPenjualan($penjualan['ppn']) ?>
-                </strong>
+            <div class="total-box">
+
+                <p>
+                    <span>Subtotal</span>
+
+                    <strong>
+                        <?= rupiahDetail($subtotalPenjualan) ?>
+                    </strong>
+                </p>
+
+                <p>
+                    <span>PPN (<?= $persenPpn ?>%)</span>
+
+                    <strong>
+                        <?= rupiahDetail($nominalPpn) ?>
+                    </strong>
+                </p>
+
+                <p class="total">
+                    <span>Total</span>
+
+                    <strong>
+                        <?= rupiahDetail($totalPenjualan) ?>
+                    </strong>
+                </p>
+
             </div>
 
-            <div class="ringkasan-baris total">
-                <span>Total</span>
-                <strong>
-                    <?= rupiahDetailPenjualan(
-                        $penjualan['total_nilai']
-                    ) ?>
-                </strong>
+            <div class="form-actions">
+                <a href="data_penjualan.php" class="btn btn-secondary">
+                    Kembali ke Data Penjualan
+                </a>
             </div>
-        </div>
-    </section>
+
+        </section>
+
+    <?php endif; ?>
 
 </main>
 
 </body>
 </html>
-```
